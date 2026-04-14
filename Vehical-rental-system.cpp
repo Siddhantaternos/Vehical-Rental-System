@@ -1,701 +1,783 @@
-/*
- * ============================================================
- *   VEHICLE RENTAL SYSTEM — DBMS Concepts Demo in C++
- * ============================================================
- *
- * DBMS Concepts Demonstrated:
- *  1. DDL Commands      — CREATE TABLE, ALTER TABLE, DROP TABLE (simulated)
- *  2. Constraints       — NOT NULL, UNIQUE, CHECK, DEFAULT, FOREIGN KEY
- *  3. Stored Procedure  — Procedure: RentVehicle(), ReturnVehicle()
- *  4. Stored Function   — Function: CalculateFine()
- *  5. JOIN Operations   — INNER JOIN, LEFT JOIN (simulated with C++ vectors)
- *  6. TCL Commands      — BEGIN TRANSACTION, COMMIT, ROLLBACK (simulated)
- *
- * Author : [Your Name]
- * Subject: DBMS Practical Evaluation
- */
-
 #include <iostream>
-#include <vector>
-#include <string>
-#include <iomanip>
 #include <fstream>
 #include <sstream>
+#include <vector>
+#include <string>
 #include <limits>
-#include <ctime>
-#include <stdexcept>
+#include <iomanip>
 
 using namespace std;
 
-// ============================================================
-// SECTION 1: CONSTRAINT HELPERS (Simulating SQL Constraints)
-// ============================================================
+/* ============================================================
+   ABSTRACT BASE CLASS: Vehicle
+   OOP: Abstraction, Encapsulation, Virtual Functions
+   ============================================================ */
+class Vehicle {
+protected:
+    int    vehicleId;
+    string brand;
+    string model;
+    float  rentPerDay;
+    bool   isAvailable;
 
-/*
- * DDL Equivalent:
- * CREATE TABLE vehicles (
- *   vehicle_id   INT          PRIMARY KEY NOT NULL,
- *   brand        VARCHAR(50)  NOT NULL,
- *   model        VARCHAR(50)  NOT NULL,
- *   type         VARCHAR(10)  CHECK(type IN ('CAR','BIKE')) NOT NULL,
- *   rent_per_day FLOAT        CHECK(rent_per_day > 0) NOT NULL,
- *   extra_info   INT          NOT NULL,
- *   is_available BOOLEAN      DEFAULT TRUE NOT NULL
- * );
- *
- * CREATE TABLE customers (
- *   customer_id  INT          PRIMARY KEY NOT NULL,
- *   name         VARCHAR(100) NOT NULL,
- *   phone        VARCHAR(15)  UNIQUE NOT NULL
- * );
- *
- * CREATE TABLE rentals (
- *   rental_id    INT          PRIMARY KEY NOT NULL,
- *   customer_id  INT          NOT NULL,   -- FOREIGN KEY → customers(customer_id)
- *   vehicle_id   INT          NOT NULL,   -- FOREIGN KEY → vehicles(vehicle_id)
- *   days         INT          CHECK(days > 0) NOT NULL,
- *   total_rent   FLOAT        NOT NULL,
- *   is_returned  BOOLEAN      DEFAULT FALSE NOT NULL
- * );
- */
-
-// Constraint violation exception
-class ConstraintViolation : public runtime_error {
-public:
-    ConstraintViolation(const string& msg) : runtime_error(msg) {}
-};
-
-// ============================================================
-// SECTION 2: TABLE ROW STRUCTURES
-// ============================================================
-
-struct VehicleRow {
-    int    vehicle_id;           // PRIMARY KEY, NOT NULL
-    string brand;                // NOT NULL
-    string model;                // NOT NULL
-    string type;                 // CHECK(type IN ('CAR','BIKE')), NOT NULL
-    float  rent_per_day;         // CHECK(rent_per_day > 0), NOT NULL
-    int    extra_info;           // NOT NULL (seats for CAR, cc for BIKE)
-    bool   is_available = true;  // DEFAULT TRUE
-};
-
-struct CustomerRow {
-    int    customer_id;   // PRIMARY KEY, NOT NULL
-    string name;          // NOT NULL
-    string phone;         // UNIQUE, NOT NULL
-};
-
-struct RentalRow {
-    int   rental_id;              // PRIMARY KEY, NOT NULL
-    int   customer_id;            // FOREIGN KEY → customers, NOT NULL
-    int   vehicle_id;             // FOREIGN KEY → vehicles, NOT NULL
-    int   days;                   // CHECK(days > 0), NOT NULL
-    float total_rent;             // NOT NULL
-    bool  is_returned = false;    // DEFAULT FALSE
-};
-
-// ============================================================
-// SECTION 3: TABLE CLASSES (DDL Simulated)
-// ============================================================
-
-class VehicleTable {
-public:
-    vector<VehicleRow> rows;
-    int next_id = 1;
-
-    // DDL: CREATE TABLE vehicles (...)
-    VehicleTable() { cout << "[DDL] CREATE TABLE vehicles — OK\n"; }
-
-    // DDL: DROP TABLE simulation
-    void dropTable() {
-        rows.clear();
-        cout << "[DDL] DROP TABLE vehicles — OK (all data cleared)\n";
-    }
-
-    // Constraint checks before INSERT
-    void validateRow(const VehicleRow& r) {
-        // NOT NULL checks
-        if (r.brand.empty())  throw ConstraintViolation("NOT NULL violated: brand");
-        if (r.model.empty())  throw ConstraintViolation("NOT NULL violated: model");
-        if (r.type.empty())   throw ConstraintViolation("NOT NULL violated: type");
-
-        // CHECK constraint: type must be CAR or BIKE
-        if (r.type != "CAR" && r.type != "BIKE")
-            throw ConstraintViolation("CHECK violated: type must be 'CAR' or 'BIKE'");
-
-        // CHECK constraint: rent_per_day > 0
-        if (r.rent_per_day <= 0)
-            throw ConstraintViolation("CHECK violated: rent_per_day must be > 0");
-
-        // UNIQUE on (brand + model + type) — no two identical vehicles
-        for (auto& row : rows) {
-            if (row.brand == r.brand && row.model == r.model && row.type == r.type)
-                throw ConstraintViolation("UNIQUE violated: vehicle already exists");
-        }
-    }
-
-    VehicleRow* findById(int id) {
-        for (auto& r : rows)
-            if (r.vehicle_id == id) return &r;
-        return nullptr;
-    }
-
-    void insert(VehicleRow r) {
-        r.vehicle_id = next_id++;
-        validateRow(r);
-        rows.push_back(r);
-    }
-};
-
-class CustomerTable {
-public:
-    vector<CustomerRow> rows;
-    int next_id = 1;
-
-    CustomerTable() { cout << "[DDL] CREATE TABLE customers — OK\n"; }
-
-    void validateRow(const CustomerRow& r) {
-        if (r.name.empty())  throw ConstraintViolation("NOT NULL violated: name");
-        if (r.phone.empty()) throw ConstraintViolation("NOT NULL violated: phone");
-
-        // UNIQUE constraint on phone
-        for (auto& row : rows)
-            if (row.phone == r.phone)
-                throw ConstraintViolation("UNIQUE violated: phone already registered");
-    }
-
-    CustomerRow* findById(int id) {
-        for (auto& r : rows)
-            if (r.customer_id == id) return &r;
-        return nullptr;
-    }
-
-    void insert(CustomerRow r) {
-        r.customer_id = next_id++;
-        validateRow(r);
-        rows.push_back(r);
-    }
-};
-
-class RentalTable {
-public:
-    vector<RentalRow> rows;
-    int next_id = 1;
-
-    RentalTable() { cout << "[DDL] CREATE TABLE rentals — OK\n"; }
-
-    void validateRow(const RentalRow& r, CustomerTable& ct, VehicleTable& vt) {
-        // FOREIGN KEY: customer_id must exist in customers
-        if (!ct.findById(r.customer_id))
-            throw ConstraintViolation("FOREIGN KEY violated: customer_id not found");
-
-        // FOREIGN KEY: vehicle_id must exist in vehicles
-        if (!vt.findById(r.vehicle_id))
-            throw ConstraintViolation("FOREIGN KEY violated: vehicle_id not found");
-
-        // CHECK: days > 0
-        if (r.days <= 0)
-            throw ConstraintViolation("CHECK violated: days must be > 0");
-    }
-
-    RentalRow* findById(int id) {
-        for (auto& r : rows)
-            if (r.rental_id == id) return &r;
-        return nullptr;
-    }
-
-    void insert(RentalRow r, CustomerTable& ct, VehicleTable& vt) {
-        r.rental_id = next_id++;
-        validateRow(r, ct, vt);
-        rows.push_back(r);
-    }
-};
-
-// ============================================================
-// SECTION 4: TCL — TRANSACTION MANAGER
-// ============================================================
-
-class Transaction {
-    bool active = false;
-
-    // Snapshots for ROLLBACK
-    vector<VehicleRow>  vehicle_snapshot;
-    vector<CustomerRow> customer_snapshot;
-    vector<RentalRow>   rental_snapshot;
+    // OOP: Static member — shared across ALL Vehicle objects
+    static int totalVehiclesCreated;
 
 public:
-    void begin(VehicleTable& vt, CustomerTable& ct, RentalTable& rt) {
-        vehicle_snapshot  = vt.rows;
-        customer_snapshot = ct.rows;
-        rental_snapshot   = rt.rows;
-        active = true;
-        cout << "[TCL] BEGIN TRANSACTION\n";
+    // OOP: Constructor with Initializer List
+    Vehicle(int id, const string& b, const string& m, float rent, bool avail)
+        : vehicleId(id), brand(b), model(m), rentPerDay(rent), isAvailable(avail) {
+        totalVehiclesCreated++;
     }
 
-    void commit() {
-        if (!active) { cout << "[TCL] No active transaction.\n"; return; }
-        active = false;
-        cout << "[TCL] COMMIT — changes saved permanently.\n";
+    // OOP: Copy Constructor
+    Vehicle(const Vehicle& other)
+        : vehicleId(other.vehicleId), brand(other.brand), model(other.model),
+          rentPerDay(other.rentPerDay), isAvailable(other.isAvailable) {
+        totalVehiclesCreated++;
     }
 
-    void rollback(VehicleTable& vt, CustomerTable& ct, RentalTable& rt) {
-        if (!active) { cout << "[TCL] No active transaction.\n"; return; }
-        vt.rows = vehicle_snapshot;
-        ct.rows = customer_snapshot;
-        rt.rows = rental_snapshot;
-        active = false;
-        cout << "[TCL] ROLLBACK — all changes since BEGIN have been undone.\n";
+    // OOP: Virtual Destructor (essential for polymorphic base class)
+    virtual ~Vehicle() {}
+
+    // OOP: Pure Virtual Functions — makes Vehicle an Abstract Class
+    virtual string getType()                 const = 0;
+    virtual void   printExtra()              const = 0;
+    virtual void   saveToFile(ofstream& out) const = 0;
+    virtual int    getExtra()                const = 0;
+
+    // OOP: Virtual Function (Polymorphism) — overridden in derived classes
+    virtual float calculateRent(int days) const {
+        return rentPerDay * days;
     }
 
-    bool isActive() const { return active; }
-};
-
-// ============================================================
-// SECTION 5: STORED FUNCTION — CalculateFine()
-// ============================================================
-
-/*
- * SQL Equivalent:
- * CREATE FUNCTION CalculateFine(days_late INT, rent_per_day FLOAT)
- * RETURNS FLOAT
- * BEGIN
- *   RETURN days_late * rent_per_day * 1.5;
- * END;
- */
-float CalculateFine(int days_late, float rent_per_day) {
-    if (days_late <= 0) return 0.0f;
-    return days_late * rent_per_day * 1.5f;  // 1.5x penalty rate
-}
-
-// ============================================================
-// SECTION 6: STORED PROCEDURES
-// ============================================================
-
-/*
- * SQL Equivalent:
- * CREATE PROCEDURE RentVehicle(IN cust_id INT, IN veh_id INT, IN days INT)
- * BEGIN
- *   DECLARE total FLOAT;
- *   IF (SELECT is_available FROM vehicles WHERE vehicle_id = veh_id) THEN
- *     SET total = days * (SELECT rent_per_day FROM vehicles WHERE vehicle_id = veh_id);
- *     INSERT INTO rentals VALUES (...);
- *     UPDATE vehicles SET is_available = FALSE WHERE vehicle_id = veh_id;
- *     COMMIT;
- *   END IF;
- * END;
- */
-void ProcRentVehicle(int cust_id, int veh_id, int days,
-                     VehicleTable& vt, CustomerTable& ct, RentalTable& rt,
-                     Transaction& txn) {
-    cout << "\n[PROCEDURE] CALL RentVehicle(" << cust_id << ", " << veh_id << ", " << days << ")\n";
-
-    txn.begin(vt, ct, rt);
-
-    try {
-        VehicleRow* v = vt.findById(veh_id);
-        if (!v)               throw runtime_error("Vehicle not found.");
-        if (!v->is_available) throw runtime_error("Vehicle is already rented.");
-
-        float total = v->rent_per_day * days;
-
-        RentalRow r;
-        r.customer_id = cust_id;
-        r.vehicle_id  = veh_id;
-        r.days        = days;
-        r.total_rent  = total;
-
-        rt.insert(r, ct, vt);
-        v->is_available = false;
-
-        cout << "  Rental created. Total Rent = Rs." << fixed << setprecision(2) << total << "\n";
-        txn.commit();
-    } catch (exception& e) {
-        cout << "  ERROR: " << e.what() << "\n";
-        txn.rollback(vt, ct, rt);
-    }
-}
-
-/*
- * SQL Equivalent:
- * CREATE PROCEDURE ReturnVehicle(IN rental_id INT, IN extra_days INT)
- * BEGIN
- *   DECLARE fine FLOAT DEFAULT 0;
- *   UPDATE rentals SET is_returned = TRUE WHERE rental_id = rental_id;
- *   UPDATE vehicles SET is_available = TRUE WHERE vehicle_id = ...;
- *   IF extra_days > 0 THEN
- *     SET fine = CalculateFine(extra_days, rent_per_day);
- *   END IF;
- *   COMMIT;
- * END;
- */
-void ProcReturnVehicle(int rental_id, int extra_days,
-                       VehicleTable& vt, CustomerTable& ct, RentalTable& rt,
-                       Transaction& txn) {
-    cout << "\n[PROCEDURE] CALL ReturnVehicle(" << rental_id << ", " << extra_days << ")\n";
-
-    txn.begin(vt, ct, rt);
-
-    try {
-        RentalRow* r = rt.findById(rental_id);
-        if (!r)           throw runtime_error("Rental record not found.");
-        if (r->is_returned) throw runtime_error("Vehicle already returned.");
-
-        VehicleRow* v = vt.findById(r->vehicle_id);
-        if (!v)           throw runtime_error("Vehicle data corrupted.");
-
-        r->is_returned   = true;
-        v->is_available  = true;
-
-        float fine = CalculateFine(extra_days, v->rent_per_day);
-
-        cout << "  Vehicle returned successfully.\n";
-        if (fine > 0)
-            cout << "  Late return fine (via CalculateFine()): Rs." << fixed << setprecision(2) << fine << "\n";
-
-        txn.commit();
-    } catch (exception& e) {
-        cout << "  ERROR: " << e.what() << "\n";
-        txn.rollback(vt, ct, rt);
-    }
-}
-
-// ============================================================
-// SECTION 7: JOIN OPERATIONS
-// ============================================================
-
-/*
- * INNER JOIN — rentals INNER JOIN customers INNER JOIN vehicles
- * SQL:
- * SELECT r.rental_id, c.name, v.brand, v.model, r.days, r.total_rent, r.is_returned
- * FROM rentals r
- * INNER JOIN customers c ON r.customer_id = c.customer_id
- * INNER JOIN vehicles  v ON r.vehicle_id  = v.vehicle_id;
- */
-void InnerJoinRentals(RentalTable& rt, CustomerTable& ct, VehicleTable& vt) {
-    cout << "\n[JOIN] INNER JOIN: rentals ⟕ customers ⟕ vehicles\n";
-    cout << string(95, '-') << "\n";
-    cout << left
-         << setw(10) << "RentalID"
-         << setw(20) << "Customer"
-         << setw(15) << "Brand"
-         << setw(15) << "Model"
-         << setw(8)  << "Days"
-         << setw(12) << "Total(Rs.)"
-         << setw(12) << "Status"
-         << "\n";
-    cout << string(95, '-') << "\n";
-
-    bool found = false;
-    for (auto& r : rt.rows) {
-        CustomerRow* c = ct.findById(r.customer_id);
-        VehicleRow*  v = vt.findById(r.vehicle_id);
-        if (c && v) {  // INNER JOIN: only matching rows
-            cout << left
-                 << setw(10) << r.rental_id
-                 << setw(20) << c->name
-                 << setw(15) << v->brand
-                 << setw(15) << v->model
-                 << setw(8)  << r.days
-                 << setw(12) << fixed << setprecision(2) << r.total_rent
-                 << setw(12) << (r.is_returned ? "Returned" : "Active")
-                 << "\n";
-            found = true;
-        }
-    }
-    if (!found) cout << "  (no rental records)\n";
-}
-
-/*
- * LEFT JOIN — vehicles LEFT JOIN rentals
- * SQL:
- * SELECT v.vehicle_id, v.brand, v.model, r.rental_id, r.days
- * FROM vehicles v
- * LEFT JOIN rentals r ON v.vehicle_id = r.vehicle_id;
- * (Shows ALL vehicles, even those never rented)
- */
-void LeftJoinVehiclesRentals(VehicleTable& vt, RentalTable& rt) {
-    cout << "\n[JOIN] LEFT JOIN: vehicles ⟕ rentals (all vehicles, rentals if any)\n";
-    cout << string(80, '-') << "\n";
-    cout << left
-         << setw(10) << "VehicleID"
-         << setw(15) << "Brand"
-         << setw(15) << "Model"
-         << setw(12) << "RentalID"
-         << setw(10) << "Days"
-         << setw(15) << "Status"
-         << "\n";
-    cout << string(80, '-') << "\n";
-
-    for (auto& v : vt.rows) {
-        bool rented = false;
-        for (auto& r : rt.rows) {
-            if (r.vehicle_id == v.vehicle_id) {
-                cout << left
-                     << setw(10) << v.vehicle_id
-                     << setw(15) << v.brand
-                     << setw(15) << v.model
-                     << setw(12) << r.rental_id
-                     << setw(10) << r.days
-                     << setw(15) << (r.is_returned ? "Returned" : "Active")
-                     << "\n";
-                rented = true;
-            }
-        }
-        if (!rented) {  // LEFT JOIN includes vehicles with no rentals (NULL equivalent)
-            cout << left
-                 << setw(10) << v.vehicle_id
-                 << setw(15) << v.brand
-                 << setw(15) << v.model
-                 << setw(12) << "NULL"
-                 << setw(10) << "NULL"
-                 << setw(15) << "Never Rented"
-                 << "\n";
-        }
-    }
-}
-
-// ============================================================
-// SECTION 8: DISPLAY HELPERS
-// ============================================================
-
-void showVehicles(VehicleTable& vt) {
-    cout << "\n--- VEHICLES TABLE ---\n";
-    cout << left
-         << setw(5)  << "ID"
-         << setw(15) << "Brand"
-         << setw(15) << "Model"
-         << setw(8)  << "Type"
-         << setw(12) << "Rent/Day"
-         << setw(12) << "Status"
-         << "Extra\n";
-    cout << string(80, '-') << "\n";
-    for (auto& v : vt.rows) {
+    // OOP: Virtual display — overrideable
+    virtual void display() const {
         cout << left
-             << setw(5)  << v.vehicle_id
-             << setw(15) << v.brand
-             << setw(15) << v.model
-             << setw(8)  << v.type
-             << setw(12) << fixed << setprecision(2) << v.rent_per_day
-             << setw(12) << (v.is_available ? "Available" : "Rented");
-        if (v.type == "CAR") cout << "Seats: " << v.extra_info;
-        else                  cout << "CC: "    << v.extra_info;
-        cout << "\n";
-    }
-}
-
-void showCustomers(CustomerTable& ct) {
-    cout << "\n--- CUSTOMERS TABLE ---\n";
-    cout << left << setw(5) << "ID" << setw(25) << "Name" << "Phone\n";
-    cout << string(45, '-') << "\n";
-    for (auto& c : ct.rows)
-        cout << left << setw(5) << c.customer_id << setw(25) << c.name << c.phone << "\n";
-}
-
-// ============================================================
-// SECTION 9: FILE PERSISTENCE
-// ============================================================
-
-void saveToFile(VehicleTable& vt, CustomerTable& ct, RentalTable& rt) {
-    ofstream out("vehicles.txt");
-    for (auto& v : vt.rows)
-        out << v.vehicle_id << " " << v.type << " " << v.brand << " "
-            << v.model << " " << v.rent_per_day << " " << v.is_available << " " << v.extra_info << "\n";
-
-    ofstream cout2("customers.txt");
-    for (auto& c : ct.rows)
-        cout2 << c.customer_id << " " << c.name << " " << c.phone << "\n";
-
-    ofstream cout3("rentals.txt");
-    for (auto& r : rt.rows)
-        cout3 << r.rental_id << " " << r.customer_id << " " << r.vehicle_id << " "
-              << r.days << " " << r.total_rent << " " << r.is_returned << "\n";
-
-    cout << "[FILE] Data saved to vehicles.txt, customers.txt, rentals.txt\n";
-}
-
-void loadFromFile(VehicleTable& vt, CustomerTable& ct, RentalTable& rt) {
-    ifstream vin("vehicles.txt");
-    if (vin) {
-        int id, extra; string type, brand, model; float rent; bool avail;
-        while (vin >> id >> type >> brand >> model >> rent >> avail >> extra) {
-            VehicleRow v;
-            v.vehicle_id = id; v.type = type; v.brand = brand; v.model = model;
-            v.rent_per_day = rent; v.is_available = avail; v.extra_info = extra;
-            vt.rows.push_back(v);
-            vt.next_id = max(vt.next_id, id + 1);
-        }
-        cout << "[FILE] Loaded " << vt.rows.size() << " vehicle(s) from file.\n";
-    }
-    ifstream cin2("customers.txt");
-    if (cin2) {
-        int id; string name, phone;
-        while (cin2 >> id >> name >> phone) {
-            CustomerRow c; c.customer_id = id; c.name = name; c.phone = phone;
-            ct.rows.push_back(c);
-            ct.next_id = max(ct.next_id, id + 1);
-        }
-        cout << "[FILE] Loaded " << ct.rows.size() << " customer(s) from file.\n";
-    }
-    ifstream rin("rentals.txt");
-    if (rin) {
-        int id, cid, vid, days; float total; bool ret;
-        while (rin >> id >> cid >> vid >> days >> total >> ret) {
-            RentalRow r; r.rental_id = id; r.customer_id = cid; r.vehicle_id = vid;
-            r.days = days; r.total_rent = total; r.is_returned = ret;
-            rt.rows.push_back(r);
-            rt.next_id = max(rt.next_id, id + 1);
-        }
-        cout << "[FILE] Loaded " << rt.rows.size() << " rental(s) from file.\n";
-    }
-}
-
-// ============================================================
-// SECTION 10: MAIN MENU
-// ============================================================
-
-void resetInput() {
-    cin.clear();
-    cin.ignore(numeric_limits<streamsize>::max(), '\n');
-}
-
-int main() {
-    cout << "==============================================\n";
-    cout << "  VEHICLE RENTAL SYSTEM — DBMS Demo (C++)\n";
-    cout << "==============================================\n\n";
-
-    // DDL: CREATE TABLE (constructor output)
-    VehicleTable  vt;
-    CustomerTable ct;
-    RentalTable   rt;
-    Transaction   txn;
-
-    // Load persisted data
-    loadFromFile(vt, ct, rt);
-
-    // Seed default vehicles if file was empty (DEFAULT values demonstrated)
-    if (vt.rows.empty()) {
-        cout << "\n[DDL] Seeding default data...\n";
-        VehicleRow v1; v1.brand="Toyota"; v1.model="Fortuner"; v1.type="CAR"; v1.rent_per_day=3000; v1.extra_info=7;
-        VehicleRow v2; v2.brand="Yamaha"; v2.model="R15"; v2.type="BIKE"; v2.rent_per_day=800; v2.extra_info=155;
-        VehicleRow v3; v3.brand="Honda"; v3.model="City"; v3.type="CAR"; v3.rent_per_day=2200; v3.extra_info=5;
-        VehicleRow v4; v4.brand="KTM"; v4.model="Duke390"; v4.type="BIKE"; v4.rent_per_day=1200; v4.extra_info=373;
-        try { vt.insert(v1); vt.insert(v2); vt.insert(v3); vt.insert(v4); }
-        catch(exception& e) { cerr << e.what() << "\n"; }
+             << setw(5)  << vehicleId
+             << setw(15) << brand
+             << setw(15) << model
+             << setw(10) << rentPerDay
+             << setw(12) << (isAvailable ? "Available" : "Rented")
+             << setw(8)  << getType();
+        printExtra();
+        cout << endl;
     }
 
-    int choice;
-    while (true) {
-        cout << "\n========== MAIN MENU ==========\n";
-        cout << " 1. Add Vehicle        (DDL INSERT + Constraints)\n";
-        cout << " 2. Show Vehicles      (SELECT)\n";
-        cout << " 3. Add Customer       (DDL INSERT + UNIQUE)\n";
-        cout << " 4. Show Customers     (SELECT)\n";
-        cout << " 5. Rent Vehicle       (PROCEDURE + TCL)\n";
-        cout << " 6. Return Vehicle     (PROCEDURE + FUNCTION + TCL)\n";
-        cout << " 7. Show Rentals       (INNER JOIN)\n";
-        cout << " 8. Vehicle-Rental Map (LEFT JOIN)\n";
-        cout << " 9. Manual Rollback    (TCL ROLLBACK demo)\n";
-        cout << "10. Save & Exit\n";
-        cout << "================================\nChoice: ";
+    // OOP: Operator Overloading — compare two vehicles by ID
+    bool operator==(const Vehicle& other) const {
+        return vehicleId == other.vehicleId;
+    }
+
+    // OOP: Operator Overloading — stream output for Vehicle info
+    friend ostream& operator<<(ostream& os, const Vehicle& v) {
+        os << "[" << v.getType() << " #" << v.vehicleId << "] "
+           << v.brand << " " << v.model
+           << " | Rs." << v.rentPerDay << "/day"
+           << " | " << (v.isAvailable ? "Available" : "Rented");
+        return os;
+    }
+
+    // OOP: Static method — access static member
+    static int getTotalCreated() { return totalVehiclesCreated; }
+
+    // OOP: Encapsulation — Getters and Setters
+    int    getId()         const { return vehicleId; }
+    string getBrand()      const { return brand; }
+    string getModel()      const { return model; }
+    float  getRentPerDay() const { return rentPerDay; }
+    bool   available()     const { return isAvailable; }
+    void   setAvailability(bool status) { isAvailable = status; }
+};
+
+// OOP: Static member definition (required outside class)
+int Vehicle::totalVehiclesCreated = 0;
+
+
+/* ============================================================
+   DERIVED CLASS: Car
+   OOP: Inheritance from Vehicle
+   ============================================================ */
+class Car : public Vehicle {
+private:
+    int seats;  // OOP: Encapsulation — private data member
+
+public:
+    // OOP: Constructor calling Base class constructor (Constructor Chaining)
+    Car(int id, const string& b, const string& m, float rent, bool avail, int s)
+        : Vehicle(id, b, m, rent, avail), seats(s) {}
+
+    // OOP: Copy Constructor
+    Car(const Car& other) : Vehicle(other), seats(other.seats) {}
+
+    // OOP: Destructor
+    ~Car() {}
+
+    // OOP: Operator Overloading — compare seats
+    bool operator>(const Car& other) const {
+        return seats > other.seats;
+    }
+
+    // OOP: Override — Runtime Polymorphism
+    string getType()  const override { return "CAR"; }
+    int    getExtra() const override { return seats; }
+
+    // OOP: Polymorphism — Car adds AC surcharge on top of base rent
+    float calculateRent(int days) const override {
+        float acCharge = 200.0f * days;
+        return (rentPerDay * days) + acCharge;
+    }
+
+    void printExtra() const override {
+        cout << "Seats: " << seats;
+    }
+
+    void saveToFile(ofstream& out) const override {
+        out << vehicleId  << " CAR "
+            << brand      << " "
+            << model      << " "
+            << rentPerDay << " "
+            << isAvailable << " "
+            << seats      << "\n";
+    }
+};
+
+
+/* ============================================================
+   DERIVED CLASS: Bike
+   OOP: Inheritance from Vehicle
+   ============================================================ */
+class Bike : public Vehicle {
+private:
+    int engineCC;  // OOP: Encapsulation — private data member
+
+public:
+    // OOP: Constructor calling Base class constructor (Constructor Chaining)
+    Bike(int id, const string& b, const string& m, float rent, bool avail, int cc)
+        : Vehicle(id, b, m, rent, avail), engineCC(cc) {}
+
+    // OOP: Copy Constructor
+    Bike(const Bike& other) : Vehicle(other), engineCC(other.engineCC) {}
+
+    // OOP: Destructor
+    ~Bike() {}
+
+    // OOP: Operator Overloading — compare engine CC
+    bool operator>(const Bike& other) const {
+        return engineCC > other.engineCC;
+    }
+
+    // OOP: Override — Runtime Polymorphism
+    string getType()  const override { return "BIKE"; }
+    int    getExtra() const override { return engineCC; }
+
+    // OOP: Polymorphism — Bike has no extra charge
+    float calculateRent(int days) const override {
+        return rentPerDay * days;
+    }
+
+    void printExtra() const override {
+        cout << "CC: " << engineCC;
+    }
+
+    void saveToFile(ofstream& out) const override {
+        out << vehicleId  << " BIKE "
+            << brand      << " "
+            << model      << " "
+            << rentPerDay << " "
+            << isAvailable << " "
+            << engineCC   << "\n";
+    }
+};
+
+
+/* ============================================================
+   CLASS: Customer
+   OOP: Encapsulation of customer data
+   ============================================================ */
+class Customer {
+private:
+    int    customerId;
+    string name;
+    string licenseNo;
+    string phone;
+
+public:
+    // OOP: Constructor
+    Customer(int id, const string& n, const string& lic, const string& ph)
+        : customerId(id), name(n), licenseNo(lic), phone(ph) {}
+
+    // OOP: Copy Constructor
+    Customer(const Customer& other)
+        : customerId(other.customerId), name(other.name),
+          licenseNo(other.licenseNo), phone(other.phone) {}
+
+    // OOP: Destructor
+    ~Customer() {}
+
+    // OOP: Operator Overloading — equality check by ID
+    bool operator==(const Customer& other) const {
+        return customerId == other.customerId;
+    }
+
+    // OOP: Operator Overloading — stream output
+    friend ostream& operator<<(ostream& os, const Customer& c) {
+        os << "[Customer #" << c.customerId << "] "
+           << c.name << " | License: " << c.licenseNo
+           << " | Phone: " << c.phone;
+        return os;
+    }
+
+    // OOP: Getters — Encapsulation
+    int    getId()      const { return customerId; }
+    string getName()    const { return name; }
+    string getLicense() const { return licenseNo; }
+    string getPhone()   const { return phone; }
+
+    void display() const {
+        cout << left
+             << setw(5)  << customerId
+             << setw(20) << name
+             << setw(20) << licenseNo
+             << setw(15) << phone
+             << "\n";
+    }
+
+    // OOP: File Handling — pipe-delimited to handle spaces in names
+    void saveToFile(ofstream& out) const {
+        out << customerId << "|" << name << "|" << licenseNo << "|" << phone << "\n";
+    }
+};
+
+
+/* ============================================================
+   CLASS: Rental
+   OOP: Encapsulation — links Vehicle and Customer
+   ============================================================ */
+class Rental {
+private:
+    int    rentalId;
+    int    customerId;
+    int    vehicleId;
+    int    days;
+    float  totalCost;
+    string status;
+
+public:
+    // OOP: Constructor
+    Rental(int rid, int cid, int vid, int d, float cost, const string& s)
+        : rentalId(rid), customerId(cid), vehicleId(vid),
+          days(d), totalCost(cost), status(s) {}
+
+    // OOP: Copy Constructor
+    Rental(const Rental& other)
+        : rentalId(other.rentalId), customerId(other.customerId),
+          vehicleId(other.vehicleId), days(other.days),
+          totalCost(other.totalCost), status(other.status) {}
+
+    // OOP: Destructor
+    ~Rental() {}
+
+    // OOP: Operator Overloading — equality by rental ID
+    bool operator==(const Rental& other) const {
+        return rentalId == other.rentalId;
+    }
+
+    // OOP: Operator Overloading — stream output
+    friend ostream& operator<<(ostream& os, const Rental& r) {
+        os << "[Rental #" << r.rentalId << "] "
+           << "Cust:" << r.customerId << " Veh:" << r.vehicleId
+           << " Days:" << r.days << " Rs." << r.totalCost
+           << " [" << r.status << "]";
+        return os;
+    }
+
+    // OOP: Getters — Encapsulation
+    int    getId()         const { return rentalId; }
+    int    getCustomerId() const { return customerId; }
+    int    getVehicleId()  const { return vehicleId; }
+    int    getDays()       const { return days; }
+    float  getTotalCost()  const { return totalCost; }
+    string getStatus()     const { return status; }
+
+    void setStatus(const string& s) { status = s; }
+
+    void display() const {
+        cout << left
+             << setw(5)  << rentalId
+             << setw(10) << customerId
+             << setw(10) << vehicleId
+             << setw(8)  << days
+             << setw(12) << totalCost
+             << setw(10) << status
+             << "\n";
+    }
+
+    // OOP: File Handling — pipe-delimited save
+    void saveToFile(ofstream& out) const {
+        out << rentalId << "|" << customerId << "|" << vehicleId
+            << "|" << days << "|" << totalCost << "|" << status << "\n";
+    }
+};
+
+
+/* ============================================================
+   CONTROLLER CLASS: RentalSystem
+   OOP: Encapsulation of entire system logic
+        Uses Polymorphism via Vehicle* pointers
+   ============================================================ */
+class RentalSystem {
+private:
+    vector<Vehicle*> vehicles;   // OOP: Polymorphism — stores Car and Bike via base pointer
+    vector<Customer> customers;
+    vector<Rental>   rentals;
+    int nextVehicleId;
+    int nextCustomerId;
+    int nextRentalId;
+
+public:
+    // OOP: Constructor — loads all data from files on startup
+    RentalSystem() : nextVehicleId(1), nextCustomerId(1), nextRentalId(1) {
+        loadVehicles();
+        loadCustomers();
+        loadRentals();
+    }
+
+    // OOP: Destructor — cleans up dynamic memory (prevents memory leak)
+    ~RentalSystem() {
+        for (auto v : vehicles)
+            delete v;
+    }
+
+    /* ─── ADD VEHICLE ─── */
+    void addVehicle() {
+        int choice;
+        cout << "1. Car\n2. Bike\nChoose: ";
         cin >> choice;
 
-        if (cin.fail()) { resetInput(); continue; }
+        if (cin.fail() || (choice != 1 && choice != 2)) {
+            resetInput();
+            cout << "Invalid choice.\n";
+            return;
+        }
+
+        string brand, model;
+        float rent;
+        cin.ignore(numeric_limits<streamsize>::max(), '\n');
+
+        cout << "Brand: ";        getline(cin, brand);
+        cout << "Model: ";        getline(cin, model);
+        cout << "Rent per day: "; cin >> rent;
+
+        if (cin.fail() || rent <= 0) { resetInput(); cout << "Invalid rent.\n"; return; }
 
         if (choice == 1) {
-            // ADD VEHICLE (DDL INSERT with constraint check)
-            string brand, model, type;
-            float rent; int extra;
-            cin.ignore();
-            cout << "Brand: "; getline(cin, brand);
-            cout << "Model: "; getline(cin, model);
-            cout << "Type (CAR/BIKE): "; cin >> type;
-            cout << "Rent/day: "; cin >> rent;
-            cout << (type == "CAR" ? "Seats: " : "Engine CC: "); cin >> extra;
-
-            VehicleRow v;
-            v.brand = brand; v.model = model; v.type = type;
-            v.rent_per_day = rent; v.extra_info = extra;
-
-            txn.begin(vt, ct, rt);
-            try {
-                vt.insert(v);
-                cout << "[INSERT] Vehicle added (ID=" << vt.next_id-1 << ")\n";
-                txn.commit();
-                saveToFile(vt, ct, rt);
-            } catch (ConstraintViolation& e) {
-                cout << "[CONSTRAINT ERROR] " << e.what() << "\n";
-                txn.rollback(vt, ct, rt);
-            }
-
-        } else if (choice == 2) {
-            showVehicles(vt);
-
-        } else if (choice == 3) {
-            // ADD CUSTOMER (UNIQUE phone constraint)
-            string name, phone;
-            cin.ignore();
-            cout << "Name: "; getline(cin, name);
-            cout << "Phone: "; cin >> phone;
-
-            CustomerRow c; c.name = name; c.phone = phone;
-            txn.begin(vt, ct, rt);
-            try {
-                ct.insert(c);
-                cout << "[INSERT] Customer added (ID=" << ct.next_id-1 << ")\n";
-                txn.commit();
-            } catch (ConstraintViolation& e) {
-                cout << "[CONSTRAINT ERROR] " << e.what() << "\n";
-                txn.rollback(vt, ct, rt);
-            }
-
-        } else if (choice == 4) {
-            showCustomers(ct);
-
-        } else if (choice == 5) {
-            // RENT VEHICLE — calls stored procedure
-            showCustomers(ct);
-            showVehicles(vt);
-            int cid, vid, days;
-            cout << "Customer ID: "; cin >> cid;
-            cout << "Vehicle ID: ";  cin >> vid;
-            cout << "Number of days: "; cin >> days;
-            ProcRentVehicle(cid, vid, days, vt, ct, rt, txn);
-            saveToFile(vt, ct, rt);
-
-        } else if (choice == 6) {
-            // RETURN VEHICLE — calls stored procedure + function
-            InnerJoinRentals(rt, ct, vt);
-            int rid, extra_days;
-            cout << "Rental ID to return: "; cin >> rid;
-            cout << "Extra days (if late, else 0): "; cin >> extra_days;
-            ProcReturnVehicle(rid, extra_days, vt, ct, rt, txn);
-            saveToFile(vt, ct, rt);
-
-        } else if (choice == 7) {
-            InnerJoinRentals(rt, ct, vt);
-
-        } else if (choice == 8) {
-            LeftJoinVehiclesRentals(vt, rt);
-
-        } else if (choice == 9) {
-            // Manual rollback demo
-            cout << "\n[TCL DEMO] Starting a transaction, adding dummy vehicle, then rolling back...\n";
-            txn.begin(vt, ct, rt);
-            VehicleRow dummy; dummy.brand = "DUMMY"; dummy.model = "TestX";
-            dummy.type = "CAR"; dummy.rent_per_day = 1; dummy.extra_info = 1;
-            vt.insert(dummy);
-            cout << "  Dummy vehicle added. Vehicles count = " << vt.rows.size() << "\n";
-            txn.rollback(vt, ct, rt);
-            cout << "  After ROLLBACK, vehicles count = " << vt.rows.size() << "\n";
-
-        } else if (choice == 10) {
-            saveToFile(vt, ct, rt);
-            cout << "\nGoodbye!\n";
-            break;
+            int seats;
+            cout << "Seats: "; cin >> seats;
+            if (cin.fail() || seats <= 0) { resetInput(); cout << "Invalid.\n"; return; }
+            vehicles.push_back(new Car(nextVehicleId++, brand, model, rent, true, seats));
         } else {
-            cout << "Invalid option.\n";
+            int cc;
+            cout << "Engine CC: "; cin >> cc;
+            if (cin.fail() || cc <= 0) { resetInput(); cout << "Invalid.\n"; return; }
+            vehicles.push_back(new Bike(nextVehicleId++, brand, model, rent, true, cc));
         }
+
+        saveVehicles();
+        // OOP: Using static method
+        cout << "Vehicle added! Total vehicles ever created: " << Vehicle::getTotalCreated() << "\n";
     }
 
-    return 0;
+    /* ─── ADD CUSTOMER ─── */
+    void addCustomer() {
+        string name, license, phone;
+        cin.ignore(numeric_limits<streamsize>::max(), '\n');
+
+        cout << "Name: ";       getline(cin, name);
+        cout << "License No: "; getline(cin, license);
+        cout << "Phone: ";      getline(cin, phone);
+
+        Customer c(nextCustomerId++, name, license, phone);
+        customers.push_back(c);
+        saveCustomers();
+
+        // OOP: Using overloaded << operator
+        cout << "Added: " << c << "\n";
+    }
+
+    /* ─── SHOW VEHICLES ─── */
+    void showVehicles() const {
+        cout << "\n" << left
+             << setw(5)  << "ID"
+             << setw(15) << "Brand"
+             << setw(15) << "Model"
+             << setw(10) << "Rent"
+             << setw(12) << "Status"
+             << setw(8)  << "Type"
+             << "Extra\n";
+        cout << string(80, '-') << "\n";
+
+        // OOP: Polymorphism — calls correct display() for Car or Bike at runtime
+        for (auto v : vehicles)
+            v->display();
+    }
+
+    /* ─── SHOW CUSTOMERS ─── */
+    void showCustomers() const {
+        cout << "\n" << left
+             << setw(5)  << "ID"
+             << setw(20) << "Name"
+             << setw(20) << "License"
+             << setw(15) << "Phone" << "\n";
+        cout << string(60, '-') << "\n";
+        for (auto& c : customers)
+            c.display();
+    }
+
+    /* ─── SHOW RENTALS ─── */
+    void showRentals() const {
+        cout << "\n" << left
+             << setw(5)  << "ID"
+             << setw(10) << "CustID"
+             << setw(10) << "VehID"
+             << setw(8)  << "Days"
+             << setw(12) << "Cost"
+             << setw(10) << "Status" << "\n";
+        cout << string(60, '-') << "\n";
+        for (auto& r : rentals)
+            r.display();
+    }
+
+    /* ─── SHOW AVAILABLE VEHICLES ─── */
+    void showAvailable() const {
+        cout << "\n--- Currently Available Vehicles ---\n";
+        cout << left
+             << setw(5)  << "ID"
+             << setw(15) << "Brand"
+             << setw(15) << "Model"
+             << setw(10) << "Rent"
+             << setw(12) << "Status"
+             << setw(8)  << "Type"
+             << "Extra\n";
+        cout << string(80, '-') << "\n";
+
+        bool found = false;
+        for (auto v : vehicles) {
+            if (v->available()) {
+                v->display();
+                found = true;
+            }
+        }
+        if (!found) cout << "No vehicles currently available.\n";
+    }
+
+    /* ─── RENT VEHICLE ─── */
+    void rentVehicle() {
+        if (customers.empty()) { cout << "No customers registered. Add a customer first.\n"; return; }
+        if (vehicles.empty())  { cout << "No vehicles in system.\n"; return; }
+
+        int custId, vehId, days;
+
+        showCustomers();
+        cout << "Enter Customer ID: "; cin >> custId;
+        if (cin.fail()) { resetInput(); cout << "Invalid input.\n"; return; }
+
+        showAvailable();
+        cout << "Enter Vehicle ID: "; cin >> vehId;
+        cout << "Number of Days: ";   cin >> days;
+
+        if (cin.fail() || days <= 0) { resetInput(); cout << "Invalid input.\n"; return; }
+
+        // Find customer using overloaded ==
+        bool custFound = false;
+        for (auto& c : customers) {
+            if (c.getId() == custId) { custFound = true; break; }
+        }
+        if (!custFound) { cout << "Customer ID not found.\n"; return; }
+
+        // Find vehicle and rent
+        for (auto v : vehicles) {
+            if (v->getId() == vehId && v->available()) {
+                // OOP: Polymorphism — calculateRent() behaves differently for Car vs Bike
+                float cost = v->calculateRent(days);
+
+                // OOP: Using overloaded << to print vehicle info
+                cout << "\nRenting: " << *v << "\n";
+                cout << "Total Rent (incl. charges): Rs." << cost << "\n";
+
+                v->setAvailability(false);
+                rentals.push_back(Rental(nextRentalId++, custId, vehId, days, cost, "ACTIVE"));
+
+                saveVehicles();
+                saveRentals();
+                cout << "Vehicle rented successfully!\n";
+                return;
+            }
+        }
+        cout << "Vehicle not available or ID not found.\n";
+    }
+
+    /* ─── RETURN VEHICLE ─── */
+    void returnVehicle() {
+        if (rentals.empty()) { cout << "No active rentals.\n"; return; }
+
+        showRentals();
+        int rentalId;
+        cout << "Enter Rental ID to return: "; cin >> rentalId;
+        if (cin.fail()) { resetInput(); cout << "Invalid input.\n"; return; }
+
+        for (auto& r : rentals) {
+            if (r.getId() == rentalId && r.getStatus() == "ACTIVE") {
+                r.setStatus("RETURNED");
+
+                for (auto v : vehicles) {
+                    if (v->getId() == r.getVehicleId()) {
+                        v->setAvailability(true);
+                        break;
+                    }
+                }
+
+                saveVehicles();
+                saveRentals();
+                cout << "Vehicle returned successfully!\n";
+                return;
+            }
+        }
+        cout << "Rental ID not found or already returned.\n";
+    }
+
+    /* ─── RENTAL HISTORY BY CUSTOMER ─── */
+    void rentalHistory() {
+        if (customers.empty()) { cout << "No customers in system.\n"; return; }
+
+        showCustomers();
+        int custId;
+        cout << "Enter Customer ID to view history: "; cin >> custId;
+        if (cin.fail()) { resetInput(); cout << "Invalid input.\n"; return; }
+
+        // Find customer name
+        string custName = "Unknown";
+        for (auto& c : customers) {
+            if (c.getId() == custId) { custName = c.getName(); break; }
+        }
+
+        cout << "\n--- Rental History for " << custName << " ---\n";
+        cout << left
+             << setw(5)  << "ID"
+             << setw(10) << "VehID"
+             << setw(8)  << "Days"
+             << setw(12) << "Cost"
+             << setw(10) << "Status"
+             << "Vehicle\n";
+        cout << string(70, '-') << "\n";
+
+        bool found = false;
+        for (auto& r : rentals) {
+            if (r.getCustomerId() == custId) {
+                // Print rental info
+                cout << left
+                     << setw(5)  << r.getId()
+                     << setw(10) << r.getVehicleId()
+                     << setw(8)  << r.getDays()
+                     << setw(12) << r.getTotalCost()
+                     << setw(10) << r.getStatus();
+
+                // Find vehicle details using overloaded <<
+                for (auto v : vehicles) {
+                    if (v->getId() == r.getVehicleId()) {
+                        cout << v->getBrand() << " " << v->getModel();
+                        break;
+                    }
+                }
+                cout << "\n";
+                found = true;
+            }
+        }
+        if (!found) cout << "No rental history found for this customer.\n";
+    }
+
+    /* ─── SYSTEM STATS ─── */
+    void showStats() const {
+        int totalVeh    = vehicles.size();
+        int available   = 0, rented = 0;
+        int totalCust   = customers.size();
+        int activeRent  = 0, returned = 0;
+        float totalRevenue = 0;
+
+        for (auto v : vehicles) {
+            if (v->available()) available++;
+            else rented++;
+        }
+        for (auto& r : rentals) {
+            if (r.getStatus() == "ACTIVE")    activeRent++;
+            else                              returned++;
+            totalRevenue += r.getTotalCost();
+        }
+
+        cout << "\n========= SYSTEM STATISTICS =========\n";
+        cout << "Total Vehicles   : " << totalVeh   << " (" << available << " available, " << rented << " rented)\n";
+        cout << "Total Customers  : " << totalCust  << "\n";
+        cout << "Active Rentals   : " << activeRent << "\n";
+        cout << "Completed Rentals: " << returned   << "\n";
+        cout << "Total Revenue    : Rs." << totalRevenue << "\n";
+        // OOP: Static member usage
+        cout << "Vehicles ever created (incl. loaded): " << Vehicle::getTotalCreated() << "\n";
+        cout << "=====================================\n";
+    }
+
+private:
+    /* ============================================================
+       FILE HANDLING — Save & Load all 3 data files
+       ============================================================ */
+
+    void saveVehicles() const {
+        ofstream out("vehicles.txt");
+        for (auto v : vehicles)
+            v->saveToFile(out);
+    }
+
+    void saveCustomers() const {
+        ofstream out("customers.txt");
+        for (auto& c : customers)
+            c.saveToFile(out);
+    }
+
+    void saveRentals() const {
+        ofstream out("rentals.txt");
+        for (auto& r : rentals)
+            r.saveToFile(out);
+    }
+
+    // vehicles.txt format: space-separated (no spaces in brand/model)
+    void loadVehicles() {
+        ifstream in("vehicles.txt");
+        if (!in) return;
+
+        int id, extra;
+        string type, brand, model;
+        float rent;
+        bool avail;
+
+        while (in >> id >> type >> brand >> model >> rent >> avail >> extra) {
+            if (type == "CAR")
+                vehicles.push_back(new Car(id, brand, model, rent, avail, extra));
+            else
+                vehicles.push_back(new Bike(id, brand, model, rent, avail, extra));
+            nextVehicleId = max(nextVehicleId, id + 1);
+        }
+        if (!vehicles.empty())
+            cout << "Vehicles loaded: " << vehicles.size() << "\n";
+    }
+
+    // customers.txt format: pipe-delimited (supports spaces in name)
+    void loadCustomers() {
+        ifstream in("customers.txt");
+        if (!in) return;
+
+        string line;
+        while (getline(in, line)) {
+            if (line.empty()) continue;
+            istringstream ss(line);
+            string idStr, name, license, phone;
+
+            getline(ss, idStr,   '|');
+            getline(ss, name,    '|');
+            getline(ss, license, '|');
+            getline(ss, phone,   '|');
+
+            if (idStr.empty() || name.empty()) continue;
+            int id = stoi(idStr);
+            customers.push_back(Customer(id, name, license, phone));
+            nextCustomerId = max(nextCustomerId, id + 1);
+        }
+        if (!customers.empty())
+            cout << "Customers loaded: " << customers.size() << "\n";
+    }
+
+    // rentals.txt format: pipe-delimited
+    void loadRentals() {
+        ifstream in("rentals.txt");
+        if (!in) return;
+
+        string line;
+        while (getline(in, line)) {
+            if (line.empty()) continue;
+            istringstream ss(line);
+            string ridS, cidS, vidS, daysS, costS, status;
+
+            getline(ss, ridS,   '|');
+            getline(ss, cidS,   '|');
+            getline(ss, vidS,   '|');
+            getline(ss, daysS,  '|');
+            getline(ss, costS,  '|');
+            getline(ss, status, '|');
+
+            if (ridS.empty()) continue;
+            int rid  = stoi(ridS);
+            int cid  = stoi(cidS);
+            int vid  = stoi(vidS);
+            int days = stoi(daysS);
+            float cost = stof(costS);
+
+            rentals.push_back(Rental(rid, cid, vid, days, cost, status));
+            nextRentalId = max(nextRentalId, rid + 1);
+        }
+        if (!rentals.empty())
+            cout << "Rentals loaded:   " << rentals.size() << "\n";
+    }
+
+    void resetInput() {
+        cin.clear();
+        cin.ignore(numeric_limits<streamsize>::max(), '\n');
+    }
+};
+
+
+/* ============================================================
+   MAIN
+   ============================================================ */
+int main() {
+    RentalSystem system;
+    int choice;
+
+    while (true) {
+        cout << "\n==============================\n";
+        cout << "   VEHICLE RENTAL SYSTEM\n";
+        cout << "==============================\n";
+        cout << " 1. Add Vehicle\n";
+        cout << " 2. Add Customer\n";
+        cout << " 3. Show All Vehicles\n";
+        cout << " 4. Show All Customers\n";
+        cout << " 5. Show Available Vehicles\n";
+        cout << " 6. Rent Vehicle\n";
+        cout << " 7. Return Vehicle\n";
+        cout << " 8. Show All Rentals\n";
+        cout << " 9. Customer Rental History\n";
+        cout << "10. System Statistics\n";
+        cout << "11. Exit\n";
+        cout << "Choice: ";
+        cin >> choice;
+
+        if (cin.fail()) {
+            cin.clear();
+            cin.ignore(numeric_limits<streamsize>::max(), '\n');
+            cout << "Invalid input. Enter a number.\n";
+            continue;
+        }
+
+        switch (choice) {
+            case  1: system.addVehicle();    break;
+            case  2: system.addCustomer();   break;
+            case  3: system.showVehicles();  break;
+            case  4: system.showCustomers(); break;
+            case  5: system.showAvailable(); break;
+            case  6: system.rentVehicle();   break;
+            case  7: system.returnVehicle(); break;
+            case  8: system.showRentals();   break;
+            case  9: system.rentalHistory(); break;
+            case 10: system.showStats();     break;
+            case 11: cout << "Goodbye!\n"; return 0;
+            default: cout << "Invalid option.\n";
+        }
+    }
 }
